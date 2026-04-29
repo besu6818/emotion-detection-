@@ -1,0 +1,61 @@
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.Python
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# ── Model files (too large for GitHub — use Git LFS or share separately) ──────
+# Uncomment the line below to exclude model files entirely,
+# or keep them if they are under 100 MB and you want them in the repo.
+# model/*.h5
+# model/*.keras
+
+# ── Dataset (35k images / 60 MB — exclude from repo) ─────────────────────────
+dataset/
+
+# ── Notebooks checkpoints ─────────────────────────────────────────────────────
+notebooks/.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ── Frontend ──────────────────────────────────────────────────────────────────
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+frontend/.env.*.local
+
+# ── Environment / secrets ─────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+*.env
+
+# ── IDE / OS ──────────────────────────────────────────────────────────────────
+.vscode/settings.json
+.vscode/launch.json
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Temp / scratch files ──────────────────────────────────────────────────────
+fix_components.py
+fix_files.py
+TODO.md

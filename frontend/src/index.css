@@ -1,0 +1,301 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ═══════════════════════════════════════════════════════════════
+   THEME TOKENS
+   Applied to <html> — Tailwind darkMode:'class' reads .dark here
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  /* ── Dark theme (default) ── */
+  --surface-base:    #080c14;
+  --surface-raised:  #0d1117;
+  --surface-overlay: #111827;
+  --surface-hover:   rgba(255,255,255,0.04);
+  --surface-active:  rgba(79,70,229,0.12);
+
+  --border:          rgba(30,45,74,0.8);
+  --border-subtle:   rgba(30,45,74,0.45);
+  --border-focus:    rgba(79,70,229,0.5);
+
+  --text-primary:    #f1f5f9;
+  --text-secondary:  #94a3b8;
+  --text-muted:      #475569;
+  --text-faint:      #334155;
+
+  --scrollbar-thumb: #1e2d4a;
+  --scrollbar-hover: #2d3f5e;
+
+  /* Skeleton shimmer */
+  --skeleton-from:   #111827;
+  --skeleton-via:    #1a2540;
+  --skeleton-to:     #111827;
+
+  /* Input */
+  --input-bg:        rgba(255,255,255,0.03);
+  --input-bg-focus:  rgba(255,255,255,0.06);
+  --input-border:    rgba(255,255,255,0.07);
+
+  /* Card */
+  --card-bg:         #0d1117;
+  --card-border:     rgba(30,45,74,0.8);
+  --card-shadow:     0 4px 24px rgba(0,0,0,0.4);
+}
+
+/* ── Light theme ── */
+html.light {
+  --surface-base:    #f0f4ff;
+  --surface-raised:  #ffffff;
+  --surface-overlay: #f8faff;
+  --surface-hover:   rgba(79,70,229,0.05);
+  --surface-active:  rgba(79,70,229,0.08);
+
+  --border:          rgba(203,213,225,0.9);
+  --border-subtle:   rgba(203,213,225,0.5);
+  --border-focus:    rgba(79,70,229,0.4);
+
+  --text-primary:    #0f172a;
+  --text-secondary:  #475569;
+  --text-muted:      #64748b;
+  --text-faint:      #94a3b8;
+
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-hover: #94a3b8;
+
+  --skeleton-from:   #e2e8f0;
+  --skeleton-via:    #f1f5f9;
+  --skeleton-to:     #e2e8f0;
+
+  --input-bg:        rgba(255,255,255,0.8);
+  --input-bg-focus:  #ffffff;
+  --input-border:    rgba(203,213,225,0.8);
+
+  --card-bg:         #ffffff;
+  --card-border:     rgba(203,213,225,0.8);
+  --card-shadow:     0 2px 12px rgba(0,0,0,0.06);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   BASE RESET
+   ═══════════════════════════════════════════════════════════════ */
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body, #root { height: 100%; margin: 0; padding: 0; }
+
+  html {
+    /* Smooth theme transition on every element */
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+
+  body {
+    background-color: var(--surface-base);
+    color: var(--text-primary);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    /* Transition all theme-sensitive properties */
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+
+  /* Apply transition to common elements so nothing flashes */
+  *, *::before, *::after {
+    transition-property: background-color, border-color, color, box-shadow;
+    transition-duration: 0.2s;
+    transition-timing-function: ease;
+  }
+
+  /* But don't slow down animations/transforms */
+  [class*="animate-"], [class*="motion"] {
+    transition-property: none;
+  }
+
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   COMPONENT UTILITIES
+   ═══════════════════════════════════════════════════════════════ */
+@layer utilities {
+
+  /* ── Surfaces ── */
+  .bg-surface-base    { background-color: var(--surface-base); }
+  .bg-surface-raised  { background-color: var(--surface-raised); }
+  .bg-surface-overlay { background-color: var(--surface-overlay); }
+  .bg-surface-hover   { background-color: var(--surface-hover); }
+  .bg-card            { background-color: var(--card-bg); }
+
+  /* ── Borders ── */
+  .border-theme        { border-color: var(--border); }
+  .border-theme-subtle { border-color: var(--border-subtle); }
+
+  /* ── Text ── */
+  .text-primary   { color: var(--text-primary); }
+  .text-secondary { color: var(--text-secondary); }
+  .text-muted     { color: var(--text-muted); }
+  .text-faint     { color: var(--text-faint); }
+
+  /* ── Card ── */
+  .card {
+    background-color: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 1rem;
+    box-shadow: var(--card-shadow);
+  }
+
+  /* ── Input ── */
+  .input-theme {
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    color: var(--text-primary);
+  }
+  .input-theme:focus {
+    background: var(--input-bg-focus);
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 3px rgba(79,70,229,0.12);
+    outline: none;
+  }
+
+  /* ── Glass ── */
+  .glass {
+    background: rgba(15,21,32,0.7);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  html.light .glass {
+    background: rgba(255,255,255,0.75);
+  }
+
+  /* ── Topbar ── */
+  .topbar {
+    background: rgba(8,12,20,0.95);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(12px);
+  }
+  html.light .topbar {
+    background: rgba(255,255,255,0.95);
+  }
+
+  /* ── Sidebar ── */
+  .sidebar {
+    background: #0a0e1a;
+    border-right: 1px solid var(--border);
+  }
+  html.light .sidebar {
+    background: #ffffff;
+  }
+
+  /* ── Glows ── */
+  .glow-indigo { box-shadow: 0 0 20px rgba(79,70,229,0.25); }
+  .glow-green  { box-shadow: 0 0 20px rgba(34,197,94,0.25); }
+  .glow-blue   { box-shadow: 0 0 20px rgba(59,130,246,0.25); }
+
+  /* ── Gradient text ── */
+  .gradient-text {
+    background: linear-gradient(135deg, #818cf8, #a78bfa, #60a5fa);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  /* ── Card hover ── */
+  .card-hover {
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease !important;
+  }
+  .card-hover:hover {
+    transform: translateY(-1px);
+    border-color: rgba(79,70,229,0.4) !important;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+  }
+  html.light .card-hover:hover {
+    box-shadow: 0 8px 24px rgba(0,0,0,0.1);
+  }
+
+  /* ── Primary button ── */
+  .btn-primary {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: white;
+    font-weight: 600;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s ease !important;
+  }
+  .btn-primary:hover {
+    background: linear-gradient(135deg, #5b52f0, #8b46f5);
+    box-shadow: 0 4px 20px rgba(79,70,229,0.45);
+    transform: translateY(-1px);
+  }
+  .btn-primary:active { transform: translateY(0); }
+
+  /* ── Skeleton ── */
+  .skeleton {
+    background: linear-gradient(90deg,
+      var(--skeleton-from) 25%,
+      var(--skeleton-via)  50%,
+      var(--skeleton-to)   75%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
+    border-radius: 6px;
+  }
+
+  /* ── Theme toggle pill ── */
+  .theme-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 52px;
+    height: 28px;
+    border-radius: 14px;
+    cursor: pointer;
+    border: none;
+    padding: 3px;
+    transition: background 0.3s ease !important;
+    background: #1e2d4a;
+  }
+  html.light .theme-toggle {
+    background: #e0e7ff;
+  }
+  .theme-toggle-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+    transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1), background 0.3s ease !important;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    transform: translateX(0);
+  }
+  html.light .theme-toggle-thumb {
+    background: linear-gradient(135deg, #f59e0b, #f97316);
+    transform: translateX(24px);
+  }
+
+  /* ── Animations ── */
+  @keyframes shimmer {
+    0%   { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  @keyframes pulse-ring {
+    0%   { transform: scale(1);   opacity: 0.6; }
+    100% { transform: scale(1.4); opacity: 0; }
+  }
+
+  .pulse-dot::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: currentColor;
+    animation: pulse-ring 1.5s ease-out infinite;
+  }
+}
