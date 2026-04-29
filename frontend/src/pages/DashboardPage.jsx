@@ -87,11 +87,17 @@ export default function DashboardPage() {
 
       if (data && data.success) {
         setResult(data);
-        setStatus(`${data.emotion} · ${data.confidence.toFixed(1)}% confidence`);
-        setHistory(h => [
-          ...h,
-          { emotion: data.emotion, confidence: data.confidence, time: timeStr() },
-        ]);
+
+        // Only add to history when a face was actually detected
+        if (data.face_detected && data.confidence > 0) {
+          setStatus(`${data.emotion} · ${data.confidence.toFixed(1)}% confidence`);
+          setHistory(h => [
+            ...h,
+            { emotion: data.emotion, confidence: data.confidence, time: timeStr() },
+          ]);
+        } else {
+          setStatus('No face detected — result not saved to history');
+        }
       } else {
         setError(data?.error || data?.detail || 'Prediction failed — try again');
       }
@@ -275,8 +281,8 @@ export default function DashboardPage() {
                     >
                       <AlertTriangle size={14} color="#f59e0b" className="flex-shrink-0 mt-0.5" />
                       <p style={{ fontSize: 12, color: '#fcd34d', margin: 0, lineHeight: 1.5 }}>
-                        No face detected. Prediction ran on the full image and may be less accurate.
-                        Try better lighting or move closer.
+                        No face detected. Results are not shown — please ensure your face
+                        is clearly visible, well-lit, and centred in the frame.
                       </p>
                     </motion.div>
                   )}

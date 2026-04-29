@@ -1,12 +1,10 @@
 """
-Backend utilities for Facial Emotion Detection — Pro
-Improvements over v1:
-  - Multi-pass Haar detection (3 sensitivity levels)
-  - CLAHE contrast enhancement before detection AND inference
-  - Histogram equalisation fallback preprocessing
-  - Detects ALL faces in the image, returns per-face results
-  - Ensemble prediction: averages CLAHE + histogram-eq inputs
-  - Graceful fallback: if no face found, runs on full image with a warning
+Backend utilities for Facial Emotion Detection
+- Multi-pass Haar detection (2 sensitivity levels — removed the over-sensitive 3rd pass)
+- CLAHE + histogram-equalisation ensemble preprocessing
+- Detects ALL faces, returns per-face results
+- NO fallback prediction on the full frame — if no face is found, returns face_detected=False
+  with a clear message instead of predicting on background noise
 """
 
 import os
@@ -84,29 +82,29 @@ def read_image_file(file_bytes: bytes) -> np.ndarray:
 # ── Face detection ────────────────────────────────────────────────────────────
 def detect_all_faces(image_rgb: np.ndarray):
     """
-    Multi-pass Haar detection on a contrast-enhanced grayscale image.
-    Returns list of (x, y, w, h) for every face found.
-    Falls back to progressively more sensitive params until at least one
-    face is found.
+    Two-pass Haar detection on a histogram-equalised grayscale image.
+
+    Pass 1 — strict  (scaleFactor=1.1, minNeighbors=5): high precision, low false positives
+    Pass 2 — relaxed (scaleFactor=1.05, minNeighbors=3): catches smaller / darker faces
+
+    The old 3rd pass (minNeighbors=2) was removed — it caused false detections on
+    background objects, walls, and random patterns.
+
+    Returns: (gray_image, list_of_(x,y,w,h))
     """
     cascade = get_face_detector()
     gray    = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
+    gray_eq = cv2.equalizeHist(gray)   # global contrast boost before detection
 
-    # Equalise histogram globally first — helps with backlit / dark faces
-    gray_eq = cv2.equalizeHist(gray)
-
-    detection_passes = [
-        dict(scaleFactor=1.1,  minNeighbors=5, minSize=(40, 40)),
-        dict(scaleFactor=1.05, minNeighbors=3, minSize=(30, 30)),
-        dict(scaleFactor=1.05, minNeighbors=2, minSize=(24, 24)),
-    ]
-
-    for params in detection_passes:
+    for params in [
+        dict(scaleFactor=1.1,  minNeighbors=5, minSize=(40, 40)),   # strict
+        dict(scaleFactor=1.05, minNeighbors=3, minSize=(30, 30)),   # relaxed
+    ]:
         faces = cascade.detectMultiScale(gray_eq, **params)
         if len(faces) > 0:
             return gray, faces.tolist()
 
-    return gray, []
+    return gray, []   # no face found — caller must handle this cleanly
 
 
 # ── Face preprocessing ────────────────────────────────────────────────────────
@@ -122,22 +120,17 @@ def _crop_and_resize(gray: np.ndarray, x: int, y: int, w: int, h: int) -> np.nda
 
 def preprocess_face_ensemble(gray: np.ndarray, x: int, y: int, w: int, h: int):
     """
-    Returns two preprocessed inputs:
-      1. CLAHE-enhanced  (better local contrast)
-      2. Histogram-equalised (better global contrast)
-    Averaging their predictions gives a more robust result.
+    Two preprocessed inputs from the same face ROI:
+      1. CLAHE-enhanced  — better local contrast
+      2. Histogram-equalised — better global contrast
+    Averaging their softmax outputs gives a more robust prediction.
     """
-    roi = _crop_and_resize(gray, x, y, w, h)
-
+    roi       = _crop_and_resize(gray, x, y, w, h)
     clahe_roi = _clahe.apply(roi)
     heq_roi   = cv2.equalizeHist(roi)
-
-    inp_clahe = clahe_roi.astype("float32") / 255.0
-    inp_heq   = heq_roi.astype("float32")  / 255.0
-
     return (
-        inp_clahe.reshape(1, IMG_SIZE, IMG_SIZE, 1),
-        inp_heq.reshape(1, IMG_SIZE, IMG_SIZE, 1),
+        clahe_roi.astype("float32").reshape(1, IMG_SIZE, IMG_SIZE, 1) / 255.0,
+        heq_roi.astype("float32").reshape(1, IMG_SIZE, IMG_SIZE, 1)   / 255.0,
     )
 
 
@@ -147,21 +140,51 @@ def predict_single(face_input: np.ndarray) -> np.ndarray:
 
 
 def predict_face(gray: np.ndarray, x: int, y: int, w: int, h: int) -> dict:
-    """Ensemble prediction for one face ROI."""
+    """Ensemble prediction for one detected face ROI."""
     inp_clahe, inp_heq = preprocess_face_ensemble(gray, x, y, w, h)
     probs = (predict_single(inp_clahe) + predict_single(inp_heq)) / 2.0
 
     idx        = int(np.argmax(probs))
     label      = EMOTION_LABELS[idx]
     confidence = float(np.max(probs)) * 100
+    uncertain  = float(np.max(probs)) < CONFIDENCE_THRESHOLD
 
     return {
-        "emotion":       label,
-        "emoji":         EMOTION_EMOJIS[label],
-        "color":         EMOTION_COLORS[label],
+        "emotion":       "Uncertain" if uncertain else label,
+        "raw_emotion":   label,                          # always the top label
+        "emoji":         EMOTION_EMOJIS.get(label, "🎭"),
+        "color":         EMOTION_COLORS.get(label, "#6B7280"),
         "confidence":    round(confidence, 2),
+        "uncertain":     uncertain,
         "probabilities": {l: round(float(p), 4) for l, p in zip(EMOTION_LABELS, probs)},
         "face_coords":   {"x": int(x), "y": int(y), "w": int(w), "h": int(h)},
+    }
+
+
+# ── No-face response ──────────────────────────────────────────────────────────
+CONFIDENCE_THRESHOLD = 0.50   # below this → mark as uncertain / low confidence
+
+
+def _no_face_response(image_shape: dict) -> dict:
+    """
+    Returned when no face is detected.
+    Does NOT run prediction — avoids assigning emotions to background noise.
+    The frontend already shows a warning banner when face_detected=False.
+    """
+    neutral_probs = {l: round(1 / len(EMOTION_LABELS), 4) for l in EMOTION_LABELS}
+    return {
+        "face_detected": False,
+        "total_faces":   0,
+        "faces":         [],
+        "image_shape":   image_shape,
+        # Neutral placeholder — clearly marked as unreliable
+        "emotion":       "Neutral",
+        "emoji":         EMOTION_EMOJIS["Neutral"],
+        "color":         EMOTION_COLORS["Neutral"],
+        "confidence":    0.0,          # 0 % signals "don't trust this"
+        "probabilities": neutral_probs,
+        "face_coords":   None,
+        "message":       "No face detected. Please ensure your face is clearly visible.",
     }
 
 
@@ -170,16 +193,8 @@ def process_image(file_bytes: bytes) -> dict:
     """
     Full pipeline: decode → detect faces → ensemble predict each face.
 
-    Returns:
-        {
-          face_detected: bool,
-          faces: [ { emotion, emoji, color, confidence, probabilities, face_coords }, ... ],
-          # top-level fields mirror the primary (highest-confidence) face for
-          # backwards compatibility with the existing frontend
-          emotion, emoji, color, confidence, probabilities, face_coords,
-          image_shape: { width, height },
-          total_faces: int,
-        }
+    If no face is detected, returns face_detected=False with confidence=0
+    instead of predicting on the full frame.
     """
     image_rgb = read_image_file(file_bytes)
     gray, face_list = detect_all_faces(image_rgb)
@@ -189,25 +204,11 @@ def process_image(file_bytes: bytes) -> dict:
         "height": int(image_rgb.shape[0]),
     }
 
+    # ── No face found — return clean "no face" response ───────────────────────
     if not face_list:
-        # Fallback: run on full image (centre-cropped to square)
-        H, W = gray.shape
-        side  = min(H, W)
-        cy, cx = H // 2, W // 2
-        x = cx - side // 2; y = cy - side // 2
-        fallback = predict_face(gray, x, y, side, side)
-        return {
-            "face_detected": False,
-            "total_faces":   0,
-            "faces":         [],
-            "image_shape":   image_shape,
-            # top-level compat fields
-            **{k: fallback[k] for k in
-               ("emotion", "emoji", "color", "confidence", "probabilities")},
-            "face_coords": None,
-        }
+        return _no_face_response(image_shape)
 
-    # Predict every face
+    # ── Predict every detected face ───────────────────────────────────────────
     results = [predict_face(gray, x, y, w, h) for x, y, w, h in face_list]
 
     # Primary face = highest confidence
@@ -218,7 +219,7 @@ def process_image(file_bytes: bytes) -> dict:
         "total_faces":   len(results),
         "faces":         results,
         "image_shape":   image_shape,
-        # top-level compat fields (primary face)
+        # Top-level fields mirror the primary face (backwards compat)
         "emotion":       primary["emotion"],
         "emoji":         primary["emoji"],
         "color":         primary["color"],

@@ -311,7 +311,7 @@ if input_image is not None:
             if face_found:
                 st.success("✅ Face detected successfully")
             else:
-                st.warning("⚠️ No face detected. Predicting on full image.")
+                st.error("❌ No face detected. Please use a clearer, well-lit frontal image.")
             st.markdown("</div>", unsafe_allow_html=True)
 
         with col_prev2:
@@ -326,9 +326,12 @@ if input_image is not None:
     st.divider()
 
     # --- ROW 2: AI Prediction ---
-    with st.spinner("🧠 AI Model is analyzing facial features..."):
-        processed_img, display_face = preprocess_image(face_gray)
-        predicted_label, confidence, prob_dict = predict_emotion(processed_img)
+    if not face_found:
+        st.warning("⚠️ No face detected in this image. Emotion prediction requires a visible face. Try better lighting or a frontal photo.")
+    else:
+        with st.spinner("🧠 AI Model is analyzing facial features..."):
+            processed_img, display_face = preprocess_image(face_gray)
+            predicted_label, confidence, prob_dict = predict_emotion(processed_img)
 
     result_container = st.container()
     with result_container:
@@ -419,5 +422,5 @@ else:
 # FOOTER
 # ============================================================
 st.divider()
-st.caption("Built with ❤️ using Streamlit, TensorFlow/Keras, OpenCV, and Python | Production-ready AI Dashboard")
+st.caption("Built with  using Streamlit, TensorFlow/Keras, OpenCV, and Python | Production-ready AI Dashboard")
 

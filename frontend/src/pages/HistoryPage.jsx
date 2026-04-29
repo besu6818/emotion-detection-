@@ -1,5 +1,5 @@
 
-import { useState, useMemo, useRef, useCallback } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   History, Trash2, Search, SlidersHorizontal, X,
@@ -244,7 +244,7 @@ export default function HistoryPage() {
   const [page,       setPage]       = useState(1);
   const [selected,   setSelected]   = useState(new Set());
   const [preview,    setPreview]    = useState(null);
-  const [showDelete, setShowDelete] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [showFilter, setShowFilter] = useState(false);
   const [confRange,  setConfRange]  = useState([0, 100]);
 
@@ -272,8 +272,7 @@ export default function HistoryPage() {
   const safePage    = Math.min(page, totalPages);
   const pageRecords = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  // Reset to page 1 when filters change
-  const setFilter = useCallback((fn) => { fn(); setPage(1); }, []);
+  // Reset to page 1 when filters change — handled inline at each setter
 
   // ── Sort toggle ───────────────────────────────────────────────────────────
   const toggleSort = (field) => {
@@ -299,18 +298,23 @@ export default function HistoryPage() {
   });
 
   // ── Delete ────────────────────────────────────────────────────────────────
-  const deleteSelected = () => {
-    setRecords(r => r.filter(rec => !selected.has(rec.id)));
-    setSelected(new Set());
-    setShowDelete(false);
+  const confirmDelete = () => {
+    if (deleteTarget === 'all') {
+      setRecords([]);
+      setSelected(new Set());
+    } else if (deleteTarget === 'selected') {
+      setRecords(r => r.filter(rec => !selected.has(rec.id)));
+      setSelected(new Set());
+    } else if (deleteTarget !== null) {
+      // single row id
+      setRecords(r => r.filter(rec => rec.id !== deleteTarget));
+      setSelected(prev => { const n = new Set(prev); n.delete(deleteTarget); return n; });
+    }
+    setDeleteTarget(null);
     setPage(1);
   };
-  const deleteAll = () => {
-    setRecords([]);
-    setSelected(new Set());
-    setShowDelete(false);
-    setPage(1);
-  };
+
+  const cancelDelete = () => setDeleteTarget(null);
 
   // ── Export CSV ────────────────────────────────────────────────────────────
   const exportCSV = () => {
@@ -419,7 +423,7 @@ export default function HistoryPage() {
             {/* Delete selected */}
             {selected.size > 0 && (
               <motion.button initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
-                onClick={() => setShowDelete(true)}
+                onClick={() => setDeleteTarget('selected')}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold"
                 style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.25)', color: '#f87171', cursor: 'pointer', fontSize: 12 }}>
                 <Trash2 size={12} /> Delete ({selected.size})
@@ -428,7 +432,7 @@ export default function HistoryPage() {
 
             {/* Clear all */}
             {records.length > 0 && selected.size === 0 && (
-              <button onClick={() => setShowDelete(true)}
+              <button onClick={() => setDeleteTarget('all')}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl"
                 style={{ background: 'rgba(239,68,68,0.07)', border: '1px solid rgba(239,68,68,0.15)', color: '#f87171', cursor: 'pointer', fontSize: 12 }}>
                 <Trash2 size={12} /> Clear All
@@ -612,7 +616,7 @@ export default function HistoryPage() {
                         title="Preview">
                         <Eye size={12} color="#64748b" />
                       </button>
-                      <button onClick={() => { setSelected(new Set([r.id])); setShowDelete(true); }}
+                      <button onClick={() => setDeleteTarget(r.id)}
                         className="flex items-center justify-center rounded-lg transition-colors"
                         style={{ width: 28, height: 28, background: 'rgba(239,68,68,0.07)', border: '1px solid rgba(239,68,68,0.15)', cursor: 'pointer' }}
                         title="Delete">
@@ -679,11 +683,14 @@ export default function HistoryPage() {
 
       {/* ── Delete confirm toast ── */}
       <AnimatePresence>
-        {showDelete && (
+        {deleteTarget !== null && (
           <DeleteToast
-            count={selected.size > 0 ? selected.size : records.length}
-            onConfirm={selected.size > 0 ? deleteSelected : deleteAll}
-            onCancel={() => setShowDelete(false)}
+            count={
+              deleteTarget === 'all'      ? records.length  :
+              deleteTarget === 'selected' ? selected.size   : 1
+            }
+            onConfirm={confirmDelete}
+            onCancel={cancelDelete}
           />
         )}
       </AnimatePresence>
