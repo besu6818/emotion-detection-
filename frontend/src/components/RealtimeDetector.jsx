@@ -13,10 +13,11 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Camera, Square, Zap, ScanFace, Loader2, AlertTriangle, UserX } from 'lucide-react';
+import { saveToHistory } from '../utils/historyStorage';
 
-const API                  = 'http://localhost:8000/analyze';
+const API = 'http://localhost:8000/analyze';
 const CONFIDENCE_THRESHOLD = 50;    // % — below this = "Uncertain"
-const SMOOTH_WINDOW        = 10;    // majority vote over last N results
+const SMOOTH_WINDOW = 10;    // majority vote over last N results
 
 const EMOTION_COLORS = {
   Happy: '#22c55e', Sad: '#3b82f6', Angry: '#ef4444',
@@ -26,7 +27,7 @@ const EMOTION_COLORS = {
 // ── Majority-vote smoother (client-side) ──────────────────────────────────────
 class MajorityVote {
   constructor(window = SMOOTH_WINDOW) {
-    this.window  = window;
+    this.window = window;
     this.history = [];   // [{ emotion, confidence }]
   }
   push(emotion, confidence) {
@@ -41,7 +42,7 @@ class MajorityVote {
     const topEmotion = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
     // Average confidence for the winning emotion
     const topConfs = this.history.filter(h => h.emotion === topEmotion).map(h => h.confidence);
-    const avgConf  = topConfs.reduce((s, c) => s + c, 0) / topConfs.length;
+    const avgConf = topConfs.reduce((s, c) => s + c, 0) / topConfs.length;
     return { emotion: topEmotion, confidence: avgConf };
   }
   clear() { this.history = []; }
@@ -53,37 +54,61 @@ function clearOverlay(canvas) {
   canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
 }
 
-function drawResults(canvas, faces) {
-  if (!canvas || !faces?.length) { clearOverlay(canvas); return; }
+/**
+ * Map normalized face coords (0-1, relative to the CAPTURED frame)
+ * to canvas pixel coords, accounting for:
+ *  - object-fit: cover cropping (video may be cropped on display)
+ *  - CSS mirroring (video is scaleX(-1))
+ */
+function mapBoxesToDisplay(faces, videoW, videoH, canvasW, canvasH) {
+  if (!videoW || !videoH || !canvasW || !canvasH) return [];
+
+  // object-fit: cover — compute the visible (uncropped) region of the frame
+  const scale = Math.max(canvasW / videoW, canvasH / videoH);
+  const dispW = videoW * scale;               // displayed width of full frame
+  const dispH = videoH * scale;
+  const cropX = (dispW - canvasW) / 2;        // cropped-out pixels on each side
+  const cropY = (dispH - canvasH) / 2;
+
+  return faces.map(face => {
+    const n = face.face_coords_norm;
+    if (!n) return null;
+    // position in full-frame display space
+    let x = n.x * dispW - cropX;
+    const y = n.y * dispH - cropY;
+    const w = n.w * dispW;
+    const h = n.h * dispH;
+    // mirrored: x' = canvasW - (x + w)
+    x = canvasW - (x + w);
+    if (x > canvasW || x + w < 0 || y > canvasH || y + h < 0) return null; // fully cropped
+    return { x, y, w, h, face };
+  }).filter(Boolean);
+}
+
+function drawResults(canvas, boxes) {
+  if (!canvas || !boxes?.length) { clearOverlay(canvas); return; }
 
   const ctx = canvas.getContext('2d');
-  const W   = canvas.width;
-  const H   = canvas.height;
+  const W = canvas.width;
+  const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  faces.forEach(face => {
-    const norm = face.face_coords_norm;
-    if (!norm) return;
-
-    const x   = norm.x * W;
-    const y   = norm.y * H;
-    const w   = norm.w * W;
-    const h   = norm.h * H;
+  boxes.forEach(({ x, y, w, h, face }) => {
     const col = face.uncertain ? '#94a3b8' : (EMOTION_COLORS[face.emotion] || '#4f8ef7');
-    const cs  = Math.min(w, h) * 0.18;
+    const cs = Math.min(w, h) * 0.18;
 
     // Bounding box
     ctx.shadowColor = col;
-    ctx.shadowBlur  = face.uncertain ? 0 : 10;
+    ctx.shadowBlur = face.uncertain ? 0 : 10;
     ctx.strokeStyle = col;
-    ctx.lineWidth   = 2;
+    ctx.lineWidth = 2;
     ctx.globalAlpha = 0.9;
     ctx.strokeRect(x, y, w, h);
 
     // Corner brackets
     ctx.shadowBlur = 0;
-    ctx.lineWidth  = 3;
-    [[x, y, 1, 1], [x+w, y, -1, 1], [x, y+h, 1, -1], [x+w, y+h, -1, -1]]
+    ctx.lineWidth = 3;
+    [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]
       .forEach(([cx, cy, dx, dy]) => {
         ctx.beginPath();
         ctx.moveTo(cx + dx * cs, cy);
@@ -93,31 +118,31 @@ function drawResults(canvas, faces) {
       });
 
     // Label pill
-    const label    = face.uncertain
+    const label = face.uncertain
       ? `Uncertain  ${face.confidence.toFixed(0)}%`
       : `${face.emotion}  ${face.confidence.toFixed(0)}%`;
     const fontSize = Math.max(11, Math.min(14, w * 0.12));
-    ctx.font        = `600 ${fontSize}px Inter, system-ui, sans-serif`;
-    const tw        = ctx.measureText(label).width;
-    const ph        = fontSize + 10;
-    const lx        = x;
-    const ly        = y - ph - 4;
+    ctx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
+    const tw = ctx.measureText(label).width;
+    const ph = fontSize + 10;
+    const lx = x;
+    const ly = y - ph - 4;
 
     ctx.globalAlpha = 0.88;
-    ctx.fillStyle   = col;
-    ctx.shadowBlur  = face.uncertain ? 0 : 6;
+    ctx.fillStyle = col;
+    ctx.shadowBlur = face.uncertain ? 0 : 6;
     ctx.shadowColor = col;
     roundRect(ctx, lx, Math.max(0, ly), tw + 16, ph, 5);
     ctx.fill();
 
-    ctx.shadowBlur  = 0;
+    ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
-    ctx.fillStyle   = '#fff';
+    ctx.fillStyle = '#fff';
     ctx.fillText(label, lx + 8, Math.max(fontSize, ly + fontSize + 2));
   });
 
   ctx.globalAlpha = 1;
-  ctx.shadowBlur  = 0;
+  ctx.shadowBlur = 0;
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -136,9 +161,9 @@ function roundRect(ctx, x, y, w, h, r) {
 
 // ── Mini confidence ring ──────────────────────────────────────────────────────
 function MiniRing({ value, color }) {
-  const r    = 22;
+  const r = 22;
   const circ = 2 * Math.PI * r;
-  const off  = circ - (value / 100) * circ;
+  const off = circ - (value / 100) * circ;
   return (
     <svg width="56" height="56" style={{ transform: 'rotate(-90deg)', flexShrink: 0 }}>
       <circle cx="28" cy="28" r={r} fill="none" stroke="rgba(30,45,74,0.8)" strokeWidth="5" />
@@ -156,34 +181,37 @@ function MiniRing({ value, color }) {
 
 // ── Main component ────────────────────────────────────────────────────────────
 export default function RealtimeDetector({ interval = 1800, onResult }) {
-  const videoRef   = useRef(null);
+  const videoRef = useRef(null);
   const captureRef = useRef(null);
   const overlayRef = useRef(null);
-  const streamRef  = useRef(null);
-  const timerRef   = useRef(null);
-  const busyRef    = useRef(false);
+  const streamRef = useRef(null);
+  const timerRef = useRef(null);
+  const busyRef = useRef(false);
   const smootherRef = useRef(new MajorityVote());
 
-  const [running,    setRunning]    = useState(false);
-  const [analyzing,  setAnalyzing]  = useState(false);
-  const [result,     setResult]     = useState(null);   // last API response
-  const [smoothed,   setSmoothed]   = useState(null);   // majority-voted display result
-  const [noFace,     setNoFace]     = useState(false);  // true when last frame had no face
-  const [err,        setErr]        = useState(null);
+  const [running, setRunning] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [result, setResult] = useState(null);   // last API response
+  const [smoothed, setSmoothed] = useState(null);   // majority-voted display result
+  const [noFace, setNoFace] = useState(false);  // true when last frame had no face
+  const [err, setErr] = useState(null);
   const [frameCount, setFrameCount] = useState(0);
+  const [videoSize, setVideoSize] = useState(null);   // {w,h} native camera resolution
   const fpsRef = useRef({ count: 0, last: Date.now() });
 
   const syncOverlaySize = useCallback(() => {
     const v = videoRef.current, o = overlayRef.current;
     if (!v || !o) return;
-    if (o.width !== v.clientWidth || o.height !== v.clientHeight) {
-      o.width = v.clientWidth; o.height = v.clientHeight;
+    const W = Math.round(v.clientWidth * (window.devicePixelRatio || 1)) || v.clientWidth;
+    const H = Math.round(v.clientHeight * (window.devicePixelRatio || 1)) || v.clientHeight;
+    if (o.width !== W || o.height !== H) {
+      o.width = W; o.height = H;
     }
   }, []);
 
   // ── Analyze one frame ───────────────────────────────────────────────────────
   const analyzeFrame = useCallback(async () => {
-    const video   = videoRef.current;
+    const video = videoRef.current;
     const capture = captureRef.current;
     const overlay = overlayRef.current;
     if (!video || !capture || video.readyState < 2 || busyRef.current) return;
@@ -191,7 +219,7 @@ export default function RealtimeDetector({ interval = 1800, onResult }) {
     busyRef.current = true;
     setAnalyzing(true);
 
-    capture.width  = video.videoWidth  || 640;
+    capture.width = video.videoWidth || 640;
     capture.height = video.videoHeight || 480;
     capture.getContext('2d').drawImage(video, 0, 0);
 
@@ -204,14 +232,19 @@ export default function RealtimeDetector({ interval = 1800, onResult }) {
 
     try {
       const blob = await new Promise(res => capture.toBlob(res, 'image/jpeg', 0.82));
+      const file = new File([blob], 'frame.jpg', { type: 'image/jpeg' });
       const form = new FormData();
-      form.append('file', new File([blob], 'frame.jpg', { type: 'image/jpeg' }));
+      form.append('file', file);
 
       const resp = await fetch(API, { method: 'POST', body: form });
       if (!resp.ok) throw new Error(`Server error ${resp.status}`);
       const data = await resp.json();
 
       if (!data.success) return;
+
+      // ── Record EVERY detection to persistent history (all emotions,
+      //    including no-face frames) — non-blocking, failures ignored ──────
+      saveToHistory(data, file, 'Live Camera').catch(() => { });
 
       // ── No face detected ────────────────────────────────────────────────
       if (!data.face_detected || data.total_faces === 0) {
@@ -243,8 +276,12 @@ export default function RealtimeDetector({ interval = 1800, onResult }) {
       setSmoothed(voted);
       onResult?.(data);
 
+      // Draw bounding boxes with cover-crop + mirror mapping
       syncOverlaySize();
-      drawResults(overlay, annotatedFaces);
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 480;
+      const boxes = mapBoxesToDisplay(annotatedFaces, vw, vh, overlay.width, overlay.height);
+      drawResults(overlay, boxes);
 
     } catch (e) {
       setErr(e.message);
@@ -275,11 +312,20 @@ export default function RealtimeDetector({ interval = 1800, onResult }) {
     if (!video) return;
     video.srcObject = streamRef.current;
     video.onloadedmetadata = () => {
-      video.play().catch(() => {});
+      video.play().catch(() => { });
+      setVideoSize({ w: video.videoWidth, h: video.videoHeight });
       syncOverlaySize();
       timerRef.current = setInterval(analyzeFrame, interval);
     };
   }, [running, analyzeFrame, interval, syncOverlaySize]);
+
+  // Keep overlay canvas sized correctly on window resize
+  useEffect(() => {
+    if (!running) return;
+    const onResize = () => syncOverlaySize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [running, syncOverlaySize]);
 
   // ── Stop ────────────────────────────────────────────────────────────────────
   const stop = useCallback(() => {
@@ -304,11 +350,11 @@ export default function RealtimeDetector({ interval = 1800, onResult }) {
   }, [analyzeFrame]);
 
   // Derive display values from smoothed majority vote
-  const displayEmotion    = smoothed?.emotion    ?? result?.emotion    ?? null;
+  const displayEmotion = smoothed?.emotion ?? result?.emotion ?? null;
   const displayConfidence = smoothed?.confidence ?? result?.confidence ?? 0;
-  const isUncertain       = displayConfidence < CONFIDENCE_THRESHOLD;
-  const primaryColor      = isUncertain ? '#94a3b8' : (EMOTION_COLORS[displayEmotion] || '#4f8ef7');
-  const displayEmoji      = result?.emoji ?? '🎭';
+  const isUncertain = displayConfidence < CONFIDENCE_THRESHOLD;
+  const primaryColor = isUncertain ? '#94a3b8' : (EMOTION_COLORS[displayEmotion] || '#4f8ef7');
+  const displayEmoji = result?.emoji ?? '🎭';
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
@@ -357,7 +403,7 @@ export default function RealtimeDetector({ interval = 1800, onResult }) {
         {running && (
           <>
             <video ref={videoRef} autoPlay playsInline muted
-              style={{ width: '100%', display: 'block', maxHeight: 400, objectFit: 'cover' }} />
+              style={{ width: '100%', display: 'block', maxHeight: 400, objectFit: 'cover', transform: 'scaleX(-1)' }} />
 
             <canvas ref={overlayRef}
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
@@ -498,8 +544,8 @@ export default function RealtimeDetector({ interval = 1800, onResult }) {
               {Object.entries(result.probabilities)
                 .sort((a, b) => b[1] - a[1])
                 .map(([emotion, prob]) => {
-                  const pct   = (prob * 100).toFixed(0);
-                  const col   = EMOTION_COLORS[emotion] || '#94a3b8';
+                  const pct = (prob * 100).toFixed(0);
+                  const col = EMOTION_COLORS[emotion] || '#94a3b8';
                   const isTop = emotion === displayEmotion;
                   return (
                     <div key={emotion} className="flex items-center gap-2">

@@ -17,21 +17,25 @@ import apiClient from './apiClient';
 
 /**
  * Build a FormData object with the image file attached as 'file'.
- * Accepts File, Blob, or a data-URL string (converts to Blob first).
+ * Accepts File, Blob, data-URL string, http(s) URL string, or blob: URL.
+ * Non-image values (e.g. an accidental MouseEvent) are rejected clearly.
  */
 async function buildImageForm(image) {
   let file;
-  if (typeof image === 'string' && image.startsWith('data:')) {
-    // data-URL → Blob → File
-    const res  = await fetch(image);
-    const blob = await res.blob();
-    file = new File([blob], 'capture.jpg', { type: blob.type || 'image/jpeg' });
-  } else if (image instanceof File) {
+  if (image instanceof File) {
     file = image;
   } else if (image instanceof Blob) {
     file = new File([image], 'image.jpg', { type: image.type || 'image/jpeg' });
+  } else if (typeof image === 'string' && (image.startsWith('data:') || image.startsWith('blob:') || image.startsWith('http'))) {
+    // data-URL / blob-URL / http-URL → Blob → File
+    const res = await fetch(image);
+    const blob = await res.blob();
+    file = new File([blob], 'capture.jpg', { type: blob.type || 'image/jpeg' });
   } else {
-    throw new TypeError('image must be a File, Blob, or data-URL string');
+    throw new TypeError(
+      `Unsupported image value (type: ${typeof image}). ` +
+      'Upload an image first, then click Analyze.'
+    );
   }
 
   const form = new FormData();
@@ -49,8 +53,8 @@ export async function checkHealth() {
   try {
     const res = await apiClient.get('/health', { timeout: 4000 });
     return {
-      online:    true,
-      model:     res.data?.model ?? null,
+      online: true,
+      model: res.data?.model ?? null,
       latencyMs: res.latencyMs ?? null,
     };
   } catch {
@@ -83,7 +87,7 @@ export async function checkHealth() {
  */
 export async function predictEmotion(image) {
   const form = await buildImageForm(image);
-  const res  = await apiClient.post('/predict', form, {
+  const res = await apiClient.post('/predict', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
   return res.data;
@@ -106,7 +110,7 @@ export async function predictEmotion(image) {
  */
 export async function analyzeFrame(image) {
   const form = await buildImageForm(image);
-  const res  = await apiClient.post('/analyze', form, {
+  const res = await apiClient.post('/analyze', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
   return res.data;

@@ -1,9 +1,10 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Upload, Camera, Zap, CheckCircle2, Brain, AlertTriangle } from 'lucide-react';
+import { Upload, Camera, Zap, CheckCircle2, Brain, AlertTriangle, Video } from 'lucide-react';
 import Topbar from '../components/Topbar';
 import ImageUpload from '../components/ImageUpload';
 import WebcamCapture from '../components/WebcamCapture';
+import LiveWebcamDetection from '../components/LiveWebcamDetection';
 import ResultPanel from '../components/ResultPanel';
 import HistoryPanel from '../components/HistoryPanel';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -12,25 +13,27 @@ import StatCards from '../components/StatCards';
 import EmotionTrend from '../components/EmotionTrend';
 import { predictEmotion } from '../services/emotionService';
 import { useTheme } from '../hooks/useTheme';
+import { saveToHistory } from '../utils/historyStorage';
 
-const fmt     = (s) => `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+const fmt = (s) => `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
 const timeStr = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 export default function DashboardPage() {
   const { theme, toggle } = useTheme();
 
-  const [tab,        setTab]        = useState('upload');
+  const [tab, setTab] = useState('upload');
   const [imgPreview, setImgPreview] = useState(null);
-  const [imgFile,    setImgFile]    = useState(null);
+  const [imgFile, setImgFile] = useState(null);
   const [camPreview, setCamPreview] = useState(null);
-  const [camFile,    setCamFile]    = useState(null);
-  const [result,     setResult]     = useState(null);
-  const [loading,    setLoading]    = useState(false);
-  const [error,      setError]      = useState(null);
-  const [status,     setStatus]     = useState(null);
-  const [history,    setHistory]    = useState([]);
-  const [secs,       setSecs]       = useState(0);
+  const [camFile, setCamFile] = useState(null);
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [status, setStatus] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [secs, setSecs] = useState(0);
   const timerRef = useRef(null);
+  const analyzeRef = useRef(null);   // lets webcam capture trigger analyze with an explicit file
 
   useEffect(() => {
     timerRef.current = setInterval(() => setSecs(s => s + 1), 1000);
@@ -52,29 +55,34 @@ export default function DashboardPage() {
     setResult(null); setError(null); setStatus(null);
   }, []);
 
-  const onImgSelect  = useCallback((f) => {
+  const onImgSelect = useCallback((f) => {
     setImgFile(f);
     setImgPreview(URL.createObjectURL(f));
     clearState();
     setStatus('Image loaded — click Analyze Emotion');
   }, [clearState]);
 
-  const onImgClear   = useCallback(() => {
+  const onImgClear = useCallback(() => {
     setImgFile(null); setImgPreview(null); clearState();
   }, [clearState]);
 
   const onCamCapture = useCallback((f, p) => {
     setCamFile(f); setCamPreview(p); clearState();
-    setStatus('Photo captured — click Analyze Emotion');
+    setStatus('Photo captured — analyzing…');
+    // Auto-analyze immediately after capture — one-step webcam flow
+    queueMicrotask(() => analyzeRef.current(f, 'Webcam'));
   }, [clearState]);
 
-  const onCamClear   = useCallback(() => {
+  const onCamClear = useCallback(() => {
     setCamFile(null); setCamPreview(null); clearState();
   }, [clearState]);
 
   // ── Core analyze function — plain async/await, no hook abstraction ─────────
-  const analyze = useCallback(async () => {
-    const file = tab === 'upload' ? imgFile : camFile;
+  const analyze = useCallback(async (overrideFile, overrideSource) => {
+    // onClick passes the MouseEvent as first arg — only accept real Files/Blobs
+    const isFileLike = overrideFile instanceof File || overrideFile instanceof Blob;
+    const file = (isFileLike && overrideFile) || (tab === 'upload' ? imgFile : camFile);
+    const source = (isFileLike && overrideSource) || (tab === 'upload' ? 'Upload' : 'Webcam');
     if (!file) return;
 
     setLoading(true);
@@ -87,8 +95,6 @@ export default function DashboardPage() {
 
       if (data && data.success) {
         setResult(data);
-
-        // Only add to history when a face was actually detected
         if (data.face_detected && data.confidence > 0) {
           setStatus(`${data.emotion} · ${data.confidence.toFixed(1)}% confidence`);
           setHistory(h => [
@@ -96,19 +102,29 @@ export default function DashboardPage() {
             { emotion: data.emotion, confidence: data.confidence, time: timeStr() },
           ]);
         } else {
-          setStatus('No face detected — result not saved to history');
+          setStatus('No face detected — saved to history');
         }
+
+        // ✅ Save EVERY detection to history (with or without face)
+        await saveToHistory(data, file, source);
+
       } else {
         setError(data?.error || data?.detail || 'Prediction failed — try again');
       }
     } catch (err) {
-      setError(err.message || 'Cannot connect to backend. Is the server running?');
+      const msg = err instanceof TypeError
+        ? `${err.message}`
+        : (err.message || 'Cannot connect to backend. Is the server running?');
+      setError(msg);
     } finally {
       setLoading(false);
     }
   }, [tab, imgFile, camFile]);
 
-  const hasImage = tab === 'upload' ? !!imgPreview : !!camPreview;
+  // Keep the latest analyze function available for auto-analysis on webcam capture
+  useEffect(() => { analyzeRef.current = analyze; }, [analyze]);
+
+  const hasImage = tab === 'live' ? false : (tab === 'upload' ? !!imgPreview : !!camPreview);
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden min-w-0">
@@ -125,7 +141,8 @@ export default function DashboardPage() {
           <div className="flex rounded-xl p-1" style={{ background: 'var(--surface-raised)', border: '1px solid var(--border)' }}>
             {[
               { id: 'upload', icon: Upload, label: 'Upload Image' },
-              { id: 'webcam', icon: Camera, label: 'Use Webcam'  },
+              { id: 'webcam', icon: Camera, label: 'Use Webcam' },
+              { id: 'live', icon: Video, label: 'Live Detection' },
             ].map(({ id, icon: Icon, label }) => (
               <motion.button key={id}
                 onClick={() => { setTab(id); clearState(); }}
@@ -167,13 +184,15 @@ export default function DashboardPage() {
             {/* Input card */}
             <div className="rounded-2xl p-4" style={{ background: 'var(--surface-raised)', border: '1px solid var(--border)' }}>
               <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 12 }}>
-                {tab === 'upload' ? 'Image Input' : 'Camera Input'}
+                {tab === 'upload' ? 'Image Input' : tab === 'webcam' ? 'Camera Input' : 'Live Camera Detection'}
               </div>
               <AnimatePresence mode="wait">
                 <motion.div key={tab} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
                   {tab === 'upload'
                     ? <ImageUpload image={imgPreview} onImageSelect={onImgSelect} onClear={onImgClear} />
-                    : <WebcamCapture onCapture={onCamCapture} onClear={onCamClear} capturedImage={camPreview} />
+                    : tab === 'webcam'
+                      ? <WebcamCapture onCapture={onCamCapture} onClear={onCamClear} capturedImage={camPreview} />
+                      : <LiveWebcamDetection />
                   }
                 </motion.div>
               </AnimatePresence>

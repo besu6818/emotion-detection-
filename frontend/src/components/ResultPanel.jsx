@@ -3,17 +3,24 @@ import { Sparkles, Users } from 'lucide-react';
 import ConfidenceRing from './ConfidenceRing';
 
 const EMOTION_META = {
-  Happy:    { color: '#22c55e', emoji: '😄', sentiment: 'Positive', sentColor: '#22c55e' },
+  Happy: { color: '#22c55e', emoji: '😄', sentiment: 'Positive', sentColor: '#22c55e' },
   Surprise: { color: '#f59e0b', emoji: '😲', sentiment: 'Positive', sentColor: '#22c55e' },
-  Neutral:  { color: '#94a3b8', emoji: '😐', sentiment: 'Neutral',  sentColor: '#94a3b8' },
-  Sad:      { color: '#3b82f6', emoji: '😢', sentiment: 'Negative', sentColor: '#ef4444' },
-  Angry:    { color: '#ef4444', emoji: '😡', sentiment: 'Negative', sentColor: '#ef4444' },
-  Disgust:  { color: '#84cc16', emoji: '🤢', sentiment: 'Negative', sentColor: '#ef4444' },
-  Fear:     { color: '#8b5cf6', emoji: '😨', sentiment: 'Negative', sentColor: '#ef4444' },
+  Neutral: { color: '#94a3b8', emoji: '😐', sentiment: 'Neutral', sentColor: '#94a3b8' },
+  Sad: { color: '#3b82f6', emoji: '😢', sentiment: 'Negative', sentColor: '#ef4444' },
+  Angry: { color: '#ef4444', emoji: '😡', sentiment: 'Negative', sentColor: '#ef4444' },
+  Disgust: { color: '#84cc16', emoji: '🤢', sentiment: 'Negative', sentColor: '#ef4444' },
+  Fear: { color: '#8b5cf6', emoji: '😨', sentiment: 'Negative', sentColor: '#ef4444' },
+  Uncertain: { color: '#94a3b8', emoji: '🎭', sentiment: 'Mixed', sentColor: '#f59e0b' },
+  Unknown: { color: '#64748b', emoji: '❔', sentiment: 'Unknown', sentColor: '#94a3b8' },
 };
 
 export default function ResultPanel({ result }) {
-  const meta   = EMOTION_META[result.emotion] || { color: '#94a3b8', emoji: '🎭', sentiment: 'Unknown', sentColor: '#94a3b8' };
+  // When backend reports "Uncertain", show the underlying raw emotion
+  // (the model's actual top pick) with a low-confidence badge instead
+  // of a generic mask.
+  const isUncertain = result.emotion === 'Uncertain' && result.raw_emotion;
+  const displayEmotion = isUncertain ? result.raw_emotion : result.emotion;
+  const meta = EMOTION_META[displayEmotion] || { color: '#94a3b8', emoji: '🎭', sentiment: 'Unknown', sentColor: '#94a3b8' };
 
   // Don't render emotion details when no face was detected (confidence=0)
   const noFace = result.face_detected === false || result.confidence === 0;
@@ -71,8 +78,14 @@ export default function ResultPanel({ result }) {
                 >
                   <span style={{ fontSize: 32 }}>{meta.emoji}</span>
                   <span style={{ fontSize: 28, fontWeight: 800, color: meta.color, letterSpacing: '-0.03em' }}>
-                    {result.emotion}
+                    {displayEmotion}
                   </span>
+                  {isUncertain && (
+                    <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full"
+                      style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.3)' }}>
+                      <span style={{ fontSize: 10, fontWeight: 700, color: '#f59e0b', letterSpacing: '0.05em' }}>LOW CONFIDENCE</span>
+                    </span>
+                  )}
                 </motion.div>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-shrink-0" style={{ width: 8, height: 8 }}>
@@ -103,8 +116,8 @@ export default function ResultPanel({ result }) {
                   >
                     <span style={{ fontSize: 14, width: 20, textAlign: 'center' }}>{item.emoji}</span>
                     <span style={{
-                      fontSize: 12, width: 60, fontWeight: item.label === result.emotion ? 600 : 400,
-                      color: item.label === result.emotion ? '#e2e8f0' : '#475569',
+                      fontSize: 12, width: 60, fontWeight: item.label === displayEmotion ? 600 : 400,
+                      color: item.label === displayEmotion ? '#e2e8f0' : '#475569',
                     }}>
                       {item.label}
                     </span>
@@ -116,7 +129,7 @@ export default function ResultPanel({ result }) {
                         className="h-full rounded-full"
                         style={{
                           background: item.color,
-                          boxShadow: item.label === result.emotion ? `0 0 8px ${item.color}60` : 'none',
+                          boxShadow: item.label === displayEmotion ? `0 0 8px ${item.color}60` : 'none',
                         }}
                       />
                     </div>

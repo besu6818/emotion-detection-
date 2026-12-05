@@ -80,31 +80,64 @@ def read_image_file(file_bytes: bytes) -> np.ndarray:
 
 
 # ── Face detection ────────────────────────────────────────────────────────────
-def detect_all_faces(image_rgb: np.ndarray):
-    """
-    Two-pass Haar detection on a histogram-equalised grayscale image.
-
-    Pass 1 — strict  (scaleFactor=1.1, minNeighbors=5): high precision, low false positives
-    Pass 2 — relaxed (scaleFactor=1.05, minNeighbors=3): catches smaller / darker faces
-
-    The old 3rd pass (minNeighbors=2) was removed — it caused false detections on
-    background objects, walls, and random patterns.
-
-    Returns: (gray_image, list_of_(x,y,w,h))
-    """
+def _haar_detect(gray_eq: np.ndarray, min_size: tuple):
     cascade = get_face_detector()
-    gray    = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
-    gray_eq = cv2.equalizeHist(gray)   # global contrast boost before detection
-
     for params in [
-        dict(scaleFactor=1.1,  minNeighbors=5, minSize=(40, 40)),   # strict
-        dict(scaleFactor=1.05, minNeighbors=3, minSize=(30, 30)),   # relaxed
+        dict(scaleFactor=1.05, minNeighbors=6, minSize=min_size),          # strict
+        dict(scaleFactor=1.05, minNeighbors=3, minSize=min_size),          # relaxed
+        dict(scaleFactor=1.02, minNeighbors=2, minSize=min_size),          # last resort
     ]:
         faces = cascade.detectMultiScale(gray_eq, **params)
         if len(faces) > 0:
-            return gray, faces.tolist()
+            # Drop obvious false positives (extreme aspect ratios)
+            good = [f for f in faces.tolist()
+                    if 0.5 < f[2] / max(f[3], 1) < 1.8 and f[2] >= min_size[0]]
+            if good:
+                return good
+    return []
 
-    return gray, []   # no face found — caller must handle this cleanly
+
+def detect_all_faces(image_rgb: np.ndarray):
+    """
+    Robust multi-strategy Haar face detection.
+
+    Strategy 1 — direct detection on equalised grayscale
+    Strategy 2 — if the image is small, upscale 2-3x and re-detect
+                 (Haar needs ≥ ~24px features; 48px crops fail at scale 1)
+    Strategy 3 — if still nothing, return an upscaled full-frame "face"
+                 so a FER-style close-crop image still gets a prediction.
+
+    Returns: (gray_image_at_detection_scale, list_of_(x,y,w,h),
+              scale_factor_applied)
+    """
+    gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
+    H, W = gray.shape
+
+    # ── Strategy 1: detect at native size ────────────────────────────────────
+    gray_eq = cv2.equalizeHist(gray)
+    faces = _haar_detect(gray_eq, (20, 20))
+    if faces:
+        return gray, faces, 1.0
+
+    # ── Strategy 2: upscale small images before detecting ──────────────────
+    if min(H, W) < 240:
+        for up in (3, 2):
+            big = cv2.resize(gray, (W * up, H * up), interpolation=cv2.INTER_CUBIC)
+            big_eq = cv2.equalizeHist(big)
+            faces = _haar_detect(big_eq, (20, 20))
+            if faces:
+                # scale coords back to original image space
+                faces = [[int(x / up), int(y / up), int(w / up), int(h / up)]
+                         for x, y, w, h in faces]
+                return gray, faces, 1.0
+
+    # ── Strategy 3: whole-image fallback for close-crop images ──────────────
+    # FER-style datasets (e.g. 48×48 emotion crops) contain ONLY a face.
+    # If the image is roughly face-sized/aspect, treat it as the face ROI.
+    if min(H, W) <= 160 and 0.6 < W / max(H, 1) < 1.7:
+        return gray, [[1, 1, W - 2, H - 2]], 1.0
+
+    return gray, [], 1.0   # no face found — caller must handle this cleanly
 
 
 # ── Face preprocessing ────────────────────────────────────────────────────────
@@ -154,6 +187,7 @@ def predict_face(gray: np.ndarray, x: int, y: int, w: int, h: int) -> dict:
         "raw_emotion":   label,                          # always the top label
         "emoji":         EMOTION_EMOJIS.get(label, "🎭"),
         "color":         EMOTION_COLORS.get(label, "#6B7280"),
+        "raw_color":     EMOTION_COLORS.get(label, "#6B7280"),
         "confidence":    round(confidence, 2),
         "uncertain":     uncertain,
         "probabilities": {l: round(float(p), 4) for l, p in zip(EMOTION_LABELS, probs)},
@@ -162,7 +196,7 @@ def predict_face(gray: np.ndarray, x: int, y: int, w: int, h: int) -> dict:
 
 
 # ── No-face response ──────────────────────────────────────────────────────────
-CONFIDENCE_THRESHOLD = 0.50   # below this → mark as uncertain / low confidence
+CONFIDENCE_THRESHOLD = 0.40   # below this → mark as uncertain / low confidence
 
 
 def _no_face_response(image_shape: dict) -> dict:
@@ -197,7 +231,7 @@ def process_image(file_bytes: bytes) -> dict:
     instead of predicting on the full frame.
     """
     image_rgb = read_image_file(file_bytes)
-    gray, face_list = detect_all_faces(image_rgb)
+    gray, face_list, _scale = detect_all_faces(image_rgb)
 
     image_shape = {
         "width":  int(image_rgb.shape[1]),
@@ -221,6 +255,8 @@ def process_image(file_bytes: bytes) -> dict:
         "image_shape":   image_shape,
         # Top-level fields mirror the primary face (backwards compat)
         "emotion":       primary["emotion"],
+        "raw_emotion":   primary.get("raw_emotion", primary["emotion"]),
+        "uncertain":     primary.get("uncertain", False),
         "emoji":         primary["emoji"],
         "color":         primary["color"],
         "confidence":    primary["confidence"],
